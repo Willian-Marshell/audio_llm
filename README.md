@@ -1,3 +1,5 @@
+[English](README_EN.md)
+
 # 语音-LLM交互通路实现
 
 本示例测试于RDK S100 & S100P平台，外设接线如下图所示。
@@ -159,7 +161,7 @@ ros2 run hobot_xlm hobot_xlm --ros-args -p feed_type:=1 \
 ```bash
 cd /path/to/your/hbm_llm #该目录下需要有hbm模型文件、config配置目录
 # 启动launch
-ros2 launch audio_llm audio_xlm.launch.py
+ros2 launch audio_llm xlm.launch.py
 ```
 
 语音交互测试效果如下：
