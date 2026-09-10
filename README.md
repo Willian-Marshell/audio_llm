@@ -1,238 +1,261 @@
-[English](README_EN.md)
+[ç®€ä½“ä¸­æ–‡](README_CN.md) | English
 
-# ÓïÒô-LLM½»»¥Í¨Â·ÊµÏÖ
+# Voice and Vision-Language Interaction on RDK S100 / S100P
 
-±¾Ê¾Àı²âÊÔÓÚRDK S100 & S100PÆ½Ì¨£¬ÍâÉè½ÓÏßÈçÏÂÍ¼ËùÊ¾¡£
+`audio_llm` is a ROS 2 launch package that connects speech recognition, a local language model, and speech synthesis on D-Robotics RDK S100 and S100P. It also includes a camera-based vision-language mode for spoken questions about the scene.
 
-![ÍâÉè½ÓÏßÍ¼|690x433](./img/connect.png)
+The package assembles existing TROS nodes; it does not contain the ASR, LLM, vision encoder, or TTS model weights.
 
-## 1¡¢Éè±¸È·ÈÏÓë²âÊÔ
+![RDK board and speaker used in the project](img/cover_voice.jpg)
 
-²Î¿¼À´Ô´£º[3.2.1 RDK S100 ÏµÁĞÒôÆµÊ¹ÓÃÖ¸ÄÏ | RDK DOC](https://developer.d-robotics.cc/rdk_doc/rdk_s/Basic_Application/audio/audio_board_s100)
+- **HBM voice dialogue:** SenseVoice â†’ `hobot_xlm` â†’ `hobot_tts`.
+- **GGUF voice dialogue:** SenseVoice â†’ `hobot_llamacpp` â†’ `hobot_tts`.
+- **Vision-language dialogue:** camera images + spoken questions â†’ HBM vision encoder + GGUF language model â†’ speech output.
 
-1. È·ÈÏÉè±¸±àºÅ
+The local ASR/TTS paths are selected by default. The GGUF launch files also support optional cloud ASR/TTS nodes when explicitly configured.
+
+[Original project article and demonstration video](https://forum.d-robotics.cc/t/topic/35171) Â· [Forum-hosted demonstration MP4](https://forum.d-robotics.cc/uploads/default/original/2X/d/df25bf2172dfc1475c3cb0181b3c981513b1654f.mp4)
+
+The original article reports approximately **1.5 seconds from the end of a spoken instruction to the first spoken response** in its 1.5B LLM demonstration. This is the author's reported result for that setup, not a benchmark for every model or operating mode.
+
+## Hardware and software
+
+- RDK S100 or S100P running an RDK system with **TROS Humble** installed at `/opt/tros/humble`.
+- A microphone and speaker exposed as ALSA devices.
+- A supported USB or MIPI camera for vision-language interaction.
+- Compatible model files and configuration files, prepared as described below.
+
+![Hardware connections](img/connect.png)
+
+The instructions below run **on the RDK board**, in Bash. Replace example audio devices, camera devices, and model paths with those for your setup.
+
+## 1. Check the audio devices
 
 ```bash
-### 1¡¢È·ÈÏÉè±¸±àºÅ
 arecord -l
 aplay -l
-# ¼ì²éÓ²¼şÖ§³ÖÄÜÁ¦ 1,0¶ÔÓ¦¿¨ºÅºÍÉè±¸ºÅ
+
+# Example: card 1, device 0
 arecord --dump-hw-params -Dhw:1,0
 aplay --dump-hw-params -Dhw:1,0 /dev/zero
 ```
 
-1. ±¾µØÒôÆµÊÕ·Å²âÊÔ
+Test recording and playback before starting the models:
 
 ```bash
-### 2¡¢Â¼Òô
 arecord -Dhw:1,0 -c 1 -r 16000 -f S16_LE -t wav -d 5 test.wav
-# ÒôÆµ×ª»»
 ffmpeg -i test.wav -ac 2 -ar 48000 test_c2.wav
-# ÒôÆµ²¥·Å
 aplay -Dhw:1,0 test_c2.wav
 ```
 
-## 2¡¢Ëã·¨°ü°²×°£º
+Reference: [RDK S100 series audio guide](https://developer.d-robotics.cc/rdk_doc/rdk_s/Basic_Application/audio/audio_board_s100).
+
+## 2. Install dependencies and build this package
 
 ```bash
 sudo apt update
-# ROS2±àÒë¹¤¾ß°²×°
-sudo apt install python3-colcon-common-extensions
-# °²×°Ëã·¨°ü
-sudo apt install tros-humble-sensevoice-ros2\
- tros-humble-hobot-tts \
- tros-humble-hobot-xlm
-```
+sudo apt install git ffmpeg python3-colcon-common-extensions \
+  tros-humble-sensevoice-ros2 tros-humble-hobot-tts tros-humble-hobot-xlm
 
-## 3¡¢µ¥²½²âÊÔ
-
-### 3.1 ÎÄ±¾×ªÓïÒô£¨TTS£©
-
-²Î¿¼À´Ô´£º[5.2.8 ÎÄ±¾×ªÓïÒô | RDK DOC](https://developer.d-robotics.cc/rdk_doc/rdk_s/Robot_development/quick_demo/hobot_tts)
-
-Í¨¹ıTTSÄ£ĞÍÊµÏÖÎÄ±¾×ªÓïÒô¹¦ÄÜ¡£
-
-```bash
-# °²×°tts_model²¢½âÑ¹µ½trosÏÂ
-wget http://archive.d-robotics.cc/tts-model/tts_model.tar.gz
-sudo tar -xf tts_model.tar.gz -C /opt/tros/${TROS_DISTRO}/lib/hobot_tts/
-```
-
-1. Æô¶¯TTS½Úµã
-
-```bash
 source /opt/tros/humble/setup.bash
-# ÆÁ±Îµ÷Ê½´òÓ¡ĞÅÏ¢
-export GLOG_minloglevel=1
-# Æô¶¯£¬ÅäÖÃ¶ÔÓ¦µÄÉè±¸ºÅ
-ros2 run hobot_tts hobot_tts --ros-args -p playback_device:="plughw:1,0"
+mkdir -p ~/rdk_ws/src
+cd ~/rdk_ws/src
+git clone https://github.com/Willian-Marshell/audio_llm.git
+cd ~/rdk_ws
+colcon build --packages-select audio_llm
+source install/setup.bash
 ```
 
-2. ²âÊÔ£¬ÊÖ¶¯·¢²¼»°Ìâ½øĞĞ²âÊÔ£¬·¢²¼»°ÌâºóÒôÆµÉè±¸Ó¦ÓĞÉùÒôÊä³ö¡£
+For the GGUF modes, also install:
 
 ```bash
-ros2 topic pub --once /tts_text std_msgs/msg/String "{data: "" ÄãºÃ£¬ÎÒÊÇµØ¹Ï»úÆ÷ÈËĞ¡ÖúÊÖ""}"
-```
-
-### 3.2 ÓïÒô×ªÎÄ±¾£¨ASR£©
-
-²Î¿¼À´Ô´£º[Sensevoice | RDK DOC](https://developer.d-robotics.cc/rdk_doc/rdk_s/Robot_development/boxs/audio/sensevoice_ros2)
-
-Í¨¹ıASRµÄ.ggufÄ£ĞÍÊµÏÖÓïÒô×ªÎÄ±¾¹¦ÄÜ¡£
-
-Ä£ĞÍÂ·¾¶£º/opt/tros/humble/lib/sensevoice_ros2/model/
-
-1. Æô¶¯ASR½Úµã
-
-```bash
-source /opt/tros/humble/setup.bash
-ros2 run sensevoice_ros2 sensevoice_ros2 --ros-args -p push_wakeup:=0 \
-    -p asr_pub_topic_name:=/prompt_text \
-    -p micphone_name:="plughw:1,0"
-```
-**¡ù¡ù¡ùĞèÒª×¢ÒâµÄÊÇ£¬ÎÄ±¾»°ÌâµÄ·¢²¼ĞèÒªÊ¹ÓÃ»½ĞÑ´Ê¡°ÄãºÃ¡±À´´¥·¢¡£¡ù¡ù¡ù**
-
-### 3.3 LLM£¨hbmÁ¿»¯¸ñÊ½£©
-
-²Î¿¼À´Ô´£º[DeepSeek´óÓïÑÔÄ£ĞÍ | RDK DOC](https://developer.d-robotics.cc/rdk_doc/rdk_s/Robot_development/boxs/generate/hobot_xlm)
-
-1. ÏÂÔØLLMÁ¿»¯Ä£ĞÍ(.hbm¸ñÊ½)
-
-ÔÚS100(P)ÏµÍ³ÖĞ´´½¨Ò»¸ö¹¤×÷Ä¿Â¼£¨Èç\~/Audio_LLM/£©£¬ÏÂÔØÁ¿»¯Ä£ĞÍµ½±¾µØ£¬ÕâÀïÒÔ¹Ù·½Ö§³ÖµÄ`DeepSeek_R1_Distill_Qwen_1.5B`×÷ÎªÊ¾Àı¡£
-
-```bash
-mkdir Audio_LLM && cd Audio_LLM
-wget -c ftp://oeftp@sdk.d-robotics.cc/oe_llm/model/DeepSeek_R1_Distill_Qwen_1.5B_1024.hbm --ftp-password=Oeftp~123$%
-```
-
-2. Ìí¼ÓÅäÖÃÎÄ¼ş£¬´ÓtrosÖĞ¸´ÖÆ
-
-```bash
-# configÖĞÎªÊ¾ÀıÊ¹ÓÃµÄÄ£ĞÍÅäÖÃÎÄ¼ş
-cp -r /opt/tros/humble/lib/hobot_xlm/config/ .
-```
-
-1. Ä¬ÈÏÏµÍ³ÅäÖÃ¼´¿ÉÌåÑé¸Ã¹¦ÄÜ¡£ÈôÄ£ĞÍ²ÎÊıÁ¿´ó£¬¿ÉÒÔ³¢ÊÔĞŞ¸ÄÏµÍ³ÅäÖÃÀ´Âú×ãÍÆÀíĞèÇó¡£
-
-```bash
-# ÉèÖÃ ION ÄÚ´æ¿Õ¼ä×î´ó, Âú×ã´óÄ£ĞÍÍÆÀíĞèÇó
-/usr/hobot/bin/hb_switch_ion.sh balanced # ¸ü¼¤½øµÄ»°£¬Ê¹ÓÃbpu_first²ÎÊı
-reboot
-# ÉèÖÃĞÔÄÜÄ£Ê½£¨½öS100P£©
-devmem 0x2b047000 32 0x99
-devmem 0x2b047004 32 0x99
-```
-
-4. ÔÚµ±Ç°¹¤×÷Ä¿Â¼ÏÂ£¨´æÔÚÄ£ĞÍÎÄ¼şºÍconfigÅäÖÃ£©£¬Æô¶¯¶©ÔÄ·¢²¼·½Ê½½Úµã£º
-
-```bash
-source /opt/tros/humble/setup.bash
-lib=/opt/tros/humble/lib/hobot_xlm/lib
-export LD_LIBRARY_PATH=${lib}:${LD_LIBRARY_PATH}
-
-# Æô¶¯
-ros2 run hobot_xlm hobot_xlm --ros-args -p feed_type:=1 \
-    -p ros_string_sub_topic_name:="/prompt_text" \
-    -p model_name:="DeepSeek_R1_Distill_Qwen_1.5B"
-```
-
-5. ÊÖ¶¯·¢²¼/prompt_text»°Ìâ£º
-
-```bash
- ros2 topic pub --once /prompt_text std_msgs/msg/String "{data: ""Please make a self-introduction in Chinese""}"
-```
-
-## 4¡¢ÓïÒô½»»¥
-
-* **»ù±¾µÄÓïÒô½»»¥Á÷³Ì**£º
-
-ÓÃ»§ÒôÆµÊäÈë ¡ª> ASRÓïÒôÊ¶±ğ£¬·¢²¼ÌáÊ¾´Ê»°Ìâ£¨Èç/prompt_text£© ¡ª> LLM½ÓÊÕÌáÊ¾´Ê»°Ìâ£¬ÍÆÀíºó·¢²¼ÓïÒôÎÄ±¾»°Ìâ£¨Èç/tts_text£© ¡ª> TTS½ÓÊÕÓïÒôÎÄ±¾»°Ìâ£¬Êä³öÒôÆµ¡£
-
-### 4.1 »ùÓÚhbmÁ¿»¯Ä£ĞÍ
-
-ÒÔÏÂÁ÷³ÌÖ÷ÒªÓÃÓÚLLMµÄhbmÁ¿»¯Ä£ĞÍÊµÏÖÓïÒô½»»¥
-
-1. ´Ó²Ö¿âÖĞ¿ËÂ¡`audio_llm`¹¦ÄÜ°ü£¬µ¼Èëµ½S100(P)ÏµÍ³ÖĞ£¬ÔÚ¹¤×÷¿Õ¼äÏÂ±àÒë¼´¿É¡£
-
-±àÒëºósource£º`source install/setup.bash`¡£
-
-2. ±àÒëÍê³Éºó£¬¼´¿ÉÔÚLLMµÄ¹¤×÷Ä¿Â¼£¨°üº¬Ä£ĞÍºÍÅäÖÃÎÄ¼ş£©ÏÂÔËĞĞÆô¶¯ÎÄ¼şÁË¡£
-
-```bash
-cd /path/to/your/hbm_llm #¸ÃÄ¿Â¼ÏÂĞèÒªÓĞhbmÄ£ĞÍÎÄ¼ş¡¢configÅäÖÃÄ¿Â¼
-# Æô¶¯launch
-ros2 launch audio_llm xlm.launch.py
-```
-
-ÓïÒô½»»¥²âÊÔĞ§¹ûÈçÏÂ£º
-
-![»ùÓÚhbmÁ¿»¯LLMµÄÓïÒô½»»¥Ğ§¹û](./img/talk_with_hbm_LLM.png)
-
-### 4.2 »ùÓÚggufÁ¿»¯Ä£ĞÍ
-
-³ıÁËÊ¹ÓÃhbmÁ¿»¯ĞÎÊ½µÄLLMÀ´½øĞĞÓïÒô½»»¥Íâ£¬»¹¿ÉÒÔÊ¹ÓÃggufÁ¿»¯ĞÎÊ½µÄLLM£¬llama-cppÔ­ÉúÖ§³Ögguf¸ñÊ½LLM£¬Òò´Ë¿ÉÒÔÊ¹ÓÃtrosµÄhobot-llamacppËã·¨°üÀ´½øĞĞÍÆÀí¡£
-
-1. ĞÂ½¨`Llama_LLM`¹¤×÷Ä¿Â¼¡¢°²×°Ëã·¨°ü¼°Ä£ĞÍ
-
-```bash
-sudo apt update
-# °²×°llamacpp¼°ÆäÒÀÀµ°ü
 sudo apt install tros-humble-hobot-llamacpp tros-humble-hobot-shm
+```
 
-# ĞÂ½¨¹¤×÷Ä¿Â¼
-mkdir Llama_LLM && cd Llama_LLM
-# LLMÄ£ĞÍ¡¢ViTÄ£ĞÍÏÂÔØ
+The vision launch additionally uses `hobot_codec`, `websocket`, and the selected camera/image publisher package (`hobot_usb_cam`, `mipi_cam`, or `hobot_image_publisher`). These must be available in your TROS installation. Check a package with `ros2 pkg prefix <package_name>`.
+
+The launch files are already included in this repository; copying them from the system installation is unnecessary.
+
+## 3. Prepare and test the individual components
+
+### Text-to-speech (TTS)
+
+Prepare the TTS model using the [TROS text-to-speech guide](https://developer.d-robotics.cc/rdk_doc/rdk_s/Robot_development/quick_demo/hobot_tts). The original example uses:
+
+```bash
+source /opt/tros/humble/setup.bash
+wget http://archive.d-robotics.cc/tts-model/tts_model.tar.gz
+sudo tar -xf tts_model.tar.gz -C /opt/tros/humble/lib/hobot_tts/
+export GLOG_minloglevel=1
+ros2 run hobot_tts hobot_tts --ros-args \
+  -p playback_device:="plughw:1,0"
+```
+
+In another terminal, source TROS and publish a test message:
+
+```bash
+source /opt/tros/humble/setup.bash
+ros2 topic pub --once /tts_text std_msgs/msg/String \
+  "{data: 'ä½ å¥½ï¼Œæˆ‘æ˜¯åœ°ç“œæœºå™¨äººå°åŠ©æ‰‹'}"
+```
+
+### Speech recognition (ASR)
+
+The original example uses the SenseVoice GGUF model under `/opt/tros/humble/lib/sensevoice_ros2/model/`. See the [SenseVoice guide](https://developer.d-robotics.cc/rdk_doc/rdk_s/Robot_development/boxs/audio/sensevoice_ros2).
+
+```bash
+source /opt/tros/humble/setup.bash
+ros2 run sensevoice_ros2 sensevoice_ros2 --ros-args \
+  -p push_wakeup:=0 \
+  -p asr_pub_topic_name:=/prompt_text \
+  -p micphone_name:="plughw:1,0"
+```
+
+In the documented setup, say **â€œä½ å¥½â€ (nÇ hÇo)** to trigger publication of the recognized prompt. Confirm output with `ros2 topic echo /prompt_text`.
+
+### HBM language model
+
+Obtain the compatible **DeepSeek_R1_Distill_Qwen_1.5B** HBM model using the [official model guide](https://developer.d-robotics.cc/rdk_doc/rdk_s/Robot_development/boxs/generate/hobot_xlm) and the model source in the [Chinese README](README_CN.md). Model download locations and toolchain compatibility are maintained by D-Robotics.
+
+Prepare a working directory containing the downloaded HBM and the supplied configuration:
+
+```bash
+mkdir -p ~/Audio_LLM
+cd ~/Audio_LLM
+# Place DeepSeek_R1_Distill_Qwen_1.5B_1024.hbm in this directory.
+cp -r /opt/tros/humble/lib/hobot_xlm/config/ .
+
+source /opt/tros/humble/setup.bash
+export LD_LIBRARY_PATH="/opt/tros/humble/lib/hobot_xlm/lib:${LD_LIBRARY_PATH:-}"
+ros2 run hobot_xlm hobot_xlm --ros-args \
+  -p feed_type:=1 \
+  -p ros_string_sub_topic_name:=/prompt_text \
+  -p model_name:=DeepSeek_R1_Distill_Qwen_1.5B
+```
+
+In another terminal:
+
+```bash
+source /opt/tros/humble/setup.bash
+ros2 topic pub --once /prompt_text std_msgs/msg/String \
+  "{data: 'Please make a self-introduction in Chinese'}"
+```
+
+Memory requirements depend on the model. The original S100 example uses the `balanced` ION allocation profile; larger models on S100P may need a different allocation. Follow the board/model documentation before changing memory or performance settings.
+
+Stop the standalone test nodes with `Ctrl+C` before launching the complete pipeline, so that they do not compete for audio devices or duplicate messages.
+
+## 4. Run voice dialogue with an HBM model
+
+```text
+Microphone â†’ SenseVoice â†’ /prompt_text â†’ hobot_xlm â†’ /tts_text â†’ TTS â†’ Speaker
+```
+
+```bash
+source /opt/tros/humble/setup.bash
+source ~/rdk_ws/install/setup.bash
+cd ~/Audio_LLM
+ros2 launch audio_llm xlm.launch.py \
+  micphone_name:="plughw:1,0" \
+  playback_device:="plughw:1,0" \
+  model_name:=DeepSeek_R1_Distill_Qwen_1.5B
+```
+
+The filename in this repository is **`xlm.launch.py`**. The launch file configures the `hobot_xlm` library path and starts ASR, LLM, and TTS together.
+
+![HBM voice dialogue](img/talk_with_hbm_LLM.png)
+
+## 5. Run GGUF voice or vision-language dialogue
+
+### Prepare the models
+
+```bash
+source /opt/tros/humble/setup.bash
+source ~/rdk_ws/install/setup.bash
+mkdir -p ~/Llama_LLM
+cd ~/Llama_LLM
+
 wget https://hf-mirror.com/D-Robotics/InternVL2_5-1B-GGUF-BPU/resolve/main/Qwen2.5-0.5B-Instruct-Q4_0.gguf
 wget https://hf-mirror.com/D-Robotics/InternVL2_5-1B-GGUF-BPU/resolve/main/rdks100/vit_model_int16.hbm
-# ´Ótros¹¤×÷¿Õ¼äÖĞ¸´ÖÆÅäÖÃÎÄ¼ş
 cp -r /opt/tros/humble/lib/hobot_llamacpp/config/ .
 ```
 
-2. Ä£ĞÍ²âÊÔ
+The GGUF language model is used by `hobot_llamacpp`; the HBM vision encoder is needed for image understanding. Do not describe the GGUF language model as a BPU-compiled HBM model.
 
-ÔÚ`Llama_LLM`¹¤×÷Ä¿Â¼ÏÂ£¬Ê¹ÓÃ¾²Ì¬Í¼Æ¬¶ÔViTºÍLLM½øĞĞ²âÊÔ£º
+Optional static-image check:
 
 ```bash
-ros2 run hobot_llamacpp hobot_llamacpp --ros-args -p feed_type:=0 \
-    -p image:=config/image2.jpg \
-    -p image_type:=0 -p user_prompt:="ÃèÊöÒ»ÏÂÕâÕÅÍ¼Æ¬." \
-    -p model_file_name:=vit_model_int16.hbm \
-    -p llm_model_name:=Qwen2.5-0.5B-Instruct-Q4_0.gguf
+ros2 run hobot_llamacpp hobot_llamacpp --ros-args \
+  -p feed_type:=0 \
+  -p image:=config/image2.jpg \
+  -p image_type:=0 \
+  -p user_prompt:="æè¿°ä¸€ä¸‹è¿™å¼ å›¾ç‰‡ã€‚" \
+  -p model_file_name:=vit_model_int16.hbm \
+  -p llm_model_name:=Qwen2.5-0.5B-Instruct-Q4_0.gguf
 ```
 
-3. ÓïÒô½»»¥
-
-Í¨¹ıhobot_llamacppÖĞµÄlaunchÎÄ¼ş½øĞĞÆô¶¯£¬ÕâÀïÒÑ½«ÆäÖĞµÄÁ½¸ölaunchÎÄ¼ş¸´ÖÆµ½ÁË¹¦ÄÜ°ü`audio_llm`ÖĞ£¬Ö±½ÓÖ´ĞĞ¼´¿É¡£
+### Voice-only conversation
 
 ```bash
-# ¸´ÖÆÆô¶¯ÎÄ¼ş
-cd /path/to/rdk_ws/src/audio_llm/launch/
-cp /opt/tros/humble/share/hobot_llamacpp/launch/llama_llm.launch.py .
-cp /opt/tros/humble/share/hobot_llamacpp/launch/llama_vlm.launch.py .
-
-# ±àÒë
-cd /path/to/your/rdk_ws
-colcon build
+source /opt/tros/humble/setup.bash
+source ~/rdk_ws/install/setup.bash
+cd ~/Llama_LLM
+unset ASR_TYPE TTS_TYPE  # Select the local ASR/TTS paths.
+ros2 launch audio_llm llama_llm.launch.py \
+  audio_device:="plughw:1,0"
 ```
 
-±àÒëÍê³ÉºóÔÚ`Llama_LLM`¹¤×÷Ä¿Â¼£¨°üº¬Ä£ĞÍºÍÅäÖÃÎÄ¼ş£©ÏÂÔËĞĞ¼´¿É£¬Ğ§¹ûÈçÏÂ¡£
+![GGUF voice dialogue](img/talk_with_gguf_LLM.png)
+
+### Camera-based voice interaction
 
 ```bash
-# Æô¶¯llm¶Ô»°£¬Ñ¡Ôñ¶ÔÓ¦µÄÒôÆµÉè±¸
-ros2 launch audio_llm llama_llm.launch.py audio_device:="plughw:1,0"
-```
-
-![»ùÓÚggufÁ¿»¯LLMµÄÓïÒô¶Ô»°Ğ§¹û](./img/talk_with_gguf_LLM.png)
-
-```bash
-# Ñ¡ÔñÏà»úÀàĞÍ
-export CAM_TYPE=usb #»òÕßmipi
-# Æô¶¯ViT+LLMÍ¼ÎÄ¶Ô»°£¬Í¬Ê±Ö¸¶¨vitÄ£ĞÍÃû³Æ¡¢Ñ¡Ôñ¶ÔÓ¦µÄÒôÆµÉè±¸
+source /opt/tros/humble/setup.bash
+source ~/rdk_ws/install/setup.bash
+cd ~/Llama_LLM
+unset ASR_TYPE TTS_TYPE
+export CAM_TYPE=usb
 ros2 launch audio_llm llama_vlm.launch.py \
-    llamacpp_vit_model_file_name:=vit_model_int16.hbm \
-    audio_device:="plughw:1,0"
+  device:=/dev/video0 \
+  llamacpp_vit_model_file_name:=vit_model_int16.hbm \
+  audio_device:="plughw:1,0"
 ```
 
-![»ùÓÚggufÁ¿»¯LLM + hbmÁ¿»¯ViTÄ£ĞÍµÄÊÓ¾õ-ÓïÒô½»»¥Ğ§¹û|599x500](./img/talk_with_gguf_VLM.png)
+`CAM_TYPE` supports `usb`, `mipi`, and `fb` (a local image publisher). For MIPI, use a sensor supported by the board's camera driver and pass the matching `device` value. The default MIPI device in this launch file is `F37`.
 
-![USBÏà»úµÄÊÓ¾õ²¶»ñ|679x500](./img/VLM_USB_Capture.png)
+Set the ViT filename explicitly for S100/S100P: the checked-in launch file's default is `vit_model_int16_v2.bin`, while this example downloads `vit_model_int16.hbm`.
+
+![Vision-language voice dialogue](img/talk_with_gguf_VLM.png)
+
+![USB camera view](img/VLM_USB_Capture.png)
+
+## Repository layout
+
+```text
+audio_llm/
+â”œâ”€â”€ launch/
+â”‚   â”œâ”€â”€ xlm.launch.py        # HBM LLM + local ASR/TTS
+â”‚   â”œâ”€â”€ llama_llm.launch.py  # GGUF LLM + ASR/TTS
+â”‚   â””â”€â”€ llama_vlm.launch.py  # Camera + HBM ViT + GGUF LLM + ASR/TTS
+â”œâ”€â”€ audio_llm/              # Python package
+â”œâ”€â”€ resource/               # ROS package index marker
+â”œâ”€â”€ img/                    # Hardware and result images
+â”œâ”€â”€ package.xml
+â”œâ”€â”€ setup.py
+â”œâ”€â”€ README.md               # English guide
+â””â”€â”€ README_CN.md            # Chinese guide
+```
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `audio_llm` or a launch file is not found | Build the workspace, source `~/rdk_ws/install/setup.bash`, and use one of the three filenames listed above. |
+| No microphone input or no sound | Run the ALSA recording/playback tests first; verify the card/device numbers and stop any other process using the device. |
+| ASR runs but the model does not receive a prompt | Include the documented wake phrase â€œä½ å¥½â€ and inspect `/prompt_text`. |
+| HBM model/configuration cannot be loaded | Run from the directory containing the compatible model and `config/`; confirm the model name and runtime version. |
+| GGUF vision mode cannot load the vision encoder | Pass `llamacpp_vit_model_file_name:=vit_model_int16.hbm` and use the S100-compatible encoder. |
+| Camera or codec package cannot be found | Check the TROS packages required by the selected `CAM_TYPE`, then verify the camera independently. |
+| Unexpected cloud node dependency | Unset `ASR_TYPE` and `TTS_TYPE` to use the local defaults. |
+
+This English guide has been checked against the repository's launch files. The hardware results are those reported in the original project; documentation updates do not constitute a new board-level test.
