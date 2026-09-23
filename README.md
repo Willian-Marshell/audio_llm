@@ -1,4 +1,4 @@
-[简体中文](README_CN.md) | English
+[简体中文](README_cn.md) | English
 
 # Voice and Vision-Language Interaction on RDK S100 / S100P
 
